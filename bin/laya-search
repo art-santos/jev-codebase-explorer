@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+import sys
+import os
+import argparse
+import json
+import urllib.request
+import urllib.error
+
+SERVER_URL = "http://127.0.0.1:8765"
+
+def check_server():
+    try:
+        with urllib.request.urlopen(f"{SERVER_URL}/health", timeout=2) as res:
+            return res.status == 200
+    except Exception:
+        return False
+
+def main():
+    parser = argparse.ArgumentParser(description="Laya Semantic Code Search CLI")
+    parser.add_argument("query", help="Search query or description of logic")
+    parser.add_argument("--path", "-p", default=".", help="Directory to search in (default: current directory)")
+    parser.add_argument("--pattern", help="Optional keyword/regex to filter candidates with ripgrep")
+    parser.add_argument("--limit", "-l", type=int, default=5, help="Number of results (default: 5)")
+    parser.add_argument("--include", help="Comma-separated file globs (e.g. '*.ts,*.py')")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON")
+
+    args = parser.parse_args()
+
+    if not check_server():
+        print("[laya-search] Starting background Laya daemon...", file=sys.stderr)
+        venv_python = "/home/dev-env/opencode-jev-tools/.venv/bin/python3"
+        server_script = "/home/dev-env/opencode-jev-tools/laya_server.py"
+        os.system(f"nohup {venv_python} {server_script} > /tmp/laya_server.log 2>&1 &")
+        import time
+        for _ in range(35):
+            time.sleep(1)
+            if check_server():
+                print("[laya-search] Laya daemon ready.", file=sys.stderr)
+                break
+        else:
+            print("[laya-search] Error: Failed to start Laya daemon", file=sys.stderr)
+            sys.exit(1)
+
+    payload = json.dumps({
+        "query": args.query,
+        "path": os.path.abspath(args.path),
+        "pattern": args.pattern,
+        "limit": args.limit,
+        "include": args.include
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{SERVER_URL}/search",
+        data=payload,
+        headers={"Content-Type": "application/json"}
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            data = json.loads(res.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        print(f"[laya-search] Request failed: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return
+
+    if "error" in data:
+        print(f"Error: {data['error']}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"\n--- Laya Search: '{data['query']}' ---")
+    print(f"Candidates scanned: {data['candidates_scanned']} | Latency: {data['latency_ms']}ms\n")
+
+    if not data.get("results"):
+        print("No matching results found.")
+        return
+
+    for i, r in enumerate(data["results"], 1):
+        rel = r.get("rel_path") or r.get("file")
+        score = r["score"] * 100
+        print(f"{i}. [{score:.1f}%] {rel}:{r['line']}")
+        for line in r["snippet"].splitlines():
+            print(f"   {line}")
+        print()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opencode-jev-tools"
+version = "0.1.0"
+description = "Fast Codebase RAG, Decision Model Traversal & Deterministic AST Editor"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "logfire>=5.1.0",
+    "mypy>=2.3.1",
+    "pydantic>=2.13.5",
+    "rich>=15.0.0",
+]
+
+[project.scripts]
+jev = "src.adapters.cli:main"
+jev-server = "src.adapters.server:run_server"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
