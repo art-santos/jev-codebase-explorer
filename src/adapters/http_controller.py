@@ -25,6 +25,7 @@ from src.use_cases.navigate_ast import NavigateAstUseCase
 from src.adapters.schemas import (
     IndexCodebaseRequestDTO,
     IndexCodebaseResponseDTO,
+    AstDiffRequestDTO,
     FindRequestDTO,
     ExpandRequestDTO,
     OutputASTRequestDTO,
@@ -107,8 +108,27 @@ class HttpJevController:
                 "tree_json_path": res.tree_json_path,
                 "index_json_path": res.index_json_path,
                 "ast_json_path": res.ast_json_path,
+                "codebase_ast_path": res.codebase_ast_path,
+                "ast_diff_path": res.ast_diff_path,
+                "previous_registry_path": res.previous_registry_path,
+                "diff_summary": res.diff_summary,
                 "duration_ms": res.duration_ms,
             }
+
+    def get_ast_diff(self, dto: AstDiffRequestDTO) -> dict:
+        target_root = dto.root_path or self.c.root_path
+        diff_file = Path(target_root) / ".jev" / "ast_diff.json"
+        if not diff_file.exists():
+            # Check zipfy bundled location
+            zipfy_diff = Path("/home/dev-env/opencode-jev-tools/src/data/zipfy/ast_diff.json")
+            if zipfy_diff.exists():
+                diff_file = zipfy_diff
+            else:
+                return {"error": "No AST diff available. Run indexCodebase first."}
+        try:
+            return json.loads(diff_file.read_text(encoding="utf-8"))
+        except Exception as e:
+            return {"error": f"Failed to read AST diff: {e}"}
 
     def find(self, dto: FindRequestDTO) -> list[dict]:
         with logfire.span("jev.find", query=dto.query):

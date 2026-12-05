@@ -13,6 +13,7 @@ from src.adapters.doc_dependency_resolver import DocDependencyResolver
 from src.adapters.http_controller import JevServiceContainer, HttpJevController
 from src.adapters.schemas import (
     IndexCodebaseRequestDTO,
+    AstDiffRequestDTO,
     FindRequestDTO,
     ExpandRequestDTO,
     OutputASTRequestDTO,
@@ -71,6 +72,13 @@ class JevHttpHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "service": "jev-codebase-rag"})
+        elif self.path in ("/astDiff", "/diff"):
+            c = self.controller
+            if not c:
+                self._send_json(500, {"error": "Controller not initialized"})
+                return
+            res = c.get_ast_diff(AstDiffRequestDTO())
+            self._send_json(200, res)
         else:
             self._send_json(404, {"error": f"Path not found: {self.path}"})
 
@@ -122,6 +130,11 @@ class JevHttpHandler(BaseHTTPRequestHandler):
             elif self.path == "/bulkEdit":
                 dto = BulkEditRequestDTO(**payload)
                 res = c.bulk_edit(dto)
+                self._send_json(200, res)
+
+            elif self.path in ("/astDiff", "/diff"):
+                dto = AstDiffRequestDTO(**payload)
+                res = c.get_ast_diff(dto)
                 self._send_json(200, res)
 
             elif self.path == "/nav/tree":

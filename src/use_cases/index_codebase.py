@@ -12,11 +12,13 @@ from src.adapters.structure_exporter import (
     export_structure_tree,
     export_structure_index,
     export_ast_semantic_map,
+    export_codebase_ast_json,
 )
+from src.adapters.ast_diff_engine import AstDiffEngine
 
 CODE_EXTENSIONS = {
     ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs", ".java",
-    ".cs", ".php", ".rb", ".sql", ".sh",
+    ".cs", ".php", ".rb", ".sql", ".sh", ".tsp", ".md",
 }
 
 @dataclass
@@ -36,6 +38,10 @@ class IndexCodebaseResult:
     tree_json_path: str = ".jev/structure_tree.json"
     index_json_path: str = ".jev/structure_index.json"
     ast_json_path: str = ".jev/structure_ast.json"
+    codebase_ast_path: str = ".jev/codebase_ast.json"
+    ast_diff_path: str = ".jev/ast_diff.json"
+    previous_registry_path: str | None = None
+    diff_summary: dict = field(default_factory=dict)
     duration_ms: float = 0.0
 
 
@@ -129,16 +135,68 @@ class IndexCodebaseUseCase:
                     elif action == "updated":
                         updated.append(rel_p)
 
-        # Save manifest
-        self._storage.save_index_manifest(new_manifest)
-
-        # Export JSON structures into .jev
+        # Directories in .jev
         jev_dir = Path(abs_root) / ".jev"
         jev_dir.mkdir(parents=True, exist_ok=True)
+        history_dir = jev_dir / "history"
+        history_dir.mkdir(parents=True, exist_ok=True)
+        diffs_dir = jev_dir / "diffs"
+        diffs_dir.mkdir(parents=True, exist_ok=True)
+
+        prev_registry_path: str | None = None
+        prev_version_tag: str | None = None
+
+        # Archive previous registry if it exists
+        if existing_manifest:
+            prev_ts = time.strftime("%Y%m%d_%H%M%S")
+            prev_file = history_dir / f"ast_manifest_{prev_ts}.json"
+            prev_latest = jev_dir / "ast_manifest.prev.json"
+
+            raw_existing = {}
+            for r_p, idx in existing_manifest.items():
+                raw_existing[r_p] = {
+                    "relative_path": idx.relative_path,
+                    "md_relative_path": idx.md_relative_path,
+                    "content_hash": idx.content_hash,
+                    "mtime": idx.mtime,
+                    "outline": {
+                        "file_path": idx.outline.file_path,
+                        "classes": idx.outline.classes,
+                        "functions": idx.outline.functions,
+                        "schemas": idx.outline.schemas,
+                        "test_cases": idx.outline.test_cases,
+                        "imports": idx.outline.imports,
+                        "total_lines": idx.outline.total_lines,
+                        "docstring": idx.outline.docstring,
+                    }
+                }
+            manifest_json_str = json.dumps(raw_existing, indent=2)
+            prev_file.write_text(manifest_json_str, encoding="utf-8")
+            prev_latest.write_text(manifest_json_str, encoding="utf-8")
+            prev_registry_path = str(prev_file)
+            prev_version_tag = prev_ts
+
+        # Compute AST Diff
+        diff_res = AstDiffEngine.compute_diff(
+            existing_manifest,
+            new_manifest,
+            previous_version=prev_version_tag,
+        )
+
+        diff_path = jev_dir / "ast_diff.json"
+        diff_history_path = diffs_dir / f"ast_diff_{diff_res.current_version}.json"
+        diff_payload = diff_res.to_dict()
+        diff_json_str = json.dumps(diff_payload, indent=2)
+        diff_path.write_text(diff_json_str, encoding="utf-8")
+        diff_history_path.write_text(diff_json_str, encoding="utf-8")
+
+        # Save manifest
+        self._storage.save_index_manifest(new_manifest)
 
         tree_path = jev_dir / "structure_tree.json"
         index_path = jev_dir / "structure_index.json"
         ast_path = jev_dir / "structure_ast.json"
+        codebase_ast_path = jev_dir / "codebase_ast.json"
 
         tree_data = export_structure_tree(request.root_path, current_files)
         tree_path.write_text(json.dumps(tree_data, indent=2), encoding="utf-8")
@@ -148,6 +206,21 @@ class IndexCodebaseUseCase:
 
         ast_data = export_ast_semantic_map(new_manifest)
         ast_path.write_text(json.dumps(ast_data, indent=2), encoding="utf-8")
+
+        codebase_ast_data = export_codebase_ast_json(new_manifest, request.root_path)
+        codebase_ast_path.write_text(json.dumps(codebase_ast_data, indent=2), encoding="utf-8")
+
+        # If syncing zipfy dataset
+        zipfy_data_dir = Path("/home/dev-env/opencode-jev-tools/src/data/zipfy")
+        if zipfy_data_dir.exists() and ("zipfy" in abs_root.lower() or abs_root == os.path.abspath(".")):
+            try:
+                (zipfy_data_dir / "structure_tree.json").write_text(json.dumps(tree_data, indent=2), encoding="utf-8")
+                (zipfy_data_dir / "structure_index.json").write_text(json.dumps(index_data, indent=2), encoding="utf-8")
+                (zipfy_data_dir / "structure_ast.json").write_text(json.dumps(ast_data, indent=2), encoding="utf-8")
+                (zipfy_data_dir / "codebase_ast.json").write_text(json.dumps(codebase_ast_data, indent=2), encoding="utf-8")
+                (zipfy_data_dir / "ast_diff.json").write_text(diff_json_str, encoding="utf-8")
+            except Exception:
+                pass
 
         duration = round((time.perf_counter() - t_start) * 1000, 2)
         return IndexCodebaseResult(
@@ -160,5 +233,9 @@ class IndexCodebaseUseCase:
             tree_json_path=str(tree_path),
             index_json_path=str(index_path),
             ast_json_path=str(ast_path),
+            codebase_ast_path=str(codebase_ast_path),
+            ast_diff_path=str(diff_path),
+            previous_registry_path=prev_registry_path,
+            diff_summary=diff_res.summary,
             duration_ms=duration,
         )

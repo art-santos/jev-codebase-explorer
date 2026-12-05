@@ -14,6 +14,7 @@ from src.adapters.server import create_default_container
 from src.adapters.http_controller import HttpJevController
 from src.adapters.schemas import (
     IndexCodebaseRequestDTO,
+    AstDiffRequestDTO,
     FindRequestDTO,
     ExpandRequestDTO,
     OutputASTRequestDTO,
@@ -63,6 +64,16 @@ def cmd_index(args):
         table.add_row("Structure Index", res["index_json_path"])
     if res.get("ast_json_path"):
         table.add_row("AST Semantic Map", res["ast_json_path"])
+    if res.get("codebase_ast_path"):
+        table.add_row("Codebase AST", res["codebase_ast_path"])
+    if res.get("ast_diff_path"):
+        table.add_row("AST Diff File", res["ast_diff_path"])
+    if res.get("previous_registry_path"):
+        table.add_row("Archived Registry", res["previous_registry_path"])
+    if res.get("diff_summary"):
+        ds = res["diff_summary"]
+        diff_str = f"+{ds.get('files_added_count', 0)} / -{ds.get('files_deleted_count', 0)} / ~{ds.get('files_modified_count', 0)} files (schemas: +{ds.get('total_schemas_added', 0)} / -{ds.get('total_schemas_removed', 0)})"
+        table.add_row("AST Diff Summary", diff_str)
     table.add_row("Duration", f"{res['duration_ms']}ms")
     console.print(table)
 
@@ -327,6 +338,70 @@ def cmd_pure_ast(args):
         except BrokenPipeError:
             pass
 
+def cmd_diff(args):
+    c = get_controller(args.path, use_zipfy=getattr(args, "zipfy", False))
+    dto = AstDiffRequestDTO(root_path=c.c.root_path)
+    res = c.get_ast_diff(dto)
+
+    if args.json:
+        try:
+            print(json.dumps(res, indent=2))
+        except BrokenPipeError:
+            pass
+        return
+
+    if "error" in res:
+        console.print(f"[red]Error:[/] {res['error']}")
+        return
+
+    summary = res.get("summary", {})
+    console.print(Panel(f"[bold cyan]Codebase AST Diff[/] (version: [yellow]{res.get('current_version')}[/], prev: [yellow]{res.get('previous_version') or 'None'}[/])"))
+
+    stable = Table(title="Diff Summary")
+    stable.add_column("Category", style="cyan")
+    stable.add_column("Count", style="green")
+    stable.add_row("Files Added", f"+{summary.get('files_added_count', 0)}")
+    stable.add_row("Files Deleted", f"-{summary.get('files_deleted_count', 0)}")
+    stable.add_row("Files Modified", f"~{summary.get('files_modified_count', 0)}")
+    stable.add_row("Files Unchanged", str(summary.get('files_unchanged_count', 0)))
+    stable.add_row("Schemas Added", f"+{summary.get('total_schemas_added', 0)}")
+    stable.add_row("Schemas Removed", f"-{summary.get('total_schemas_removed', 0)}")
+    stable.add_row("Imports Added", f"+{summary.get('total_imports_added', 0)}")
+    stable.add_row("Imports Removed", f"-{summary.get('total_imports_removed', 0)}")
+    console.print(stable)
+
+    if res.get("files_added"):
+        console.print("\n[bold green]➕ Added Files:[/]")
+        for fa in res["files_added"][:10]:
+            sch_str = f" (schemas: {', '.join(fa.get('schemas_added', []))})" if fa.get("schemas_added") else ""
+            console.print(f"  [green]+ {fa['file_path']}[/]{sch_str}")
+        if len(res["files_added"]) > 10:
+            console.print(f"  [dim]... and {len(res['files_added']) - 10} more files[/]")
+
+    if res.get("files_deleted"):
+        console.print("\n[bold red]➖ Deleted Files:[/]")
+        for fd in res["files_deleted"][:10]:
+            console.print(f"  [red]- {fd['file_path']}[/]")
+        if len(res["files_deleted"]) > 10:
+            console.print(f"  [dim]... and {len(res['files_deleted']) - 10} more files[/]")
+
+    if res.get("files_modified"):
+        console.print("\n[bold yellow]✏️ Modified Files (AST changes):[/]")
+        for fm in res["files_modified"][:10]:
+            changes = []
+            if fm.get("schemas_added"):
+                changes.append(f"[green]+schemas: {', '.join(fm['schemas_added'])}[/]")
+            if fm.get("schemas_removed"):
+                changes.append(f"[red]-schemas: {', '.join(fm['schemas_removed'])}[/]")
+            if fm.get("imports_added"):
+                changes.append(f"[cyan]+imports: {len(fm['imports_added'])}[/]")
+            if fm.get("imports_removed"):
+                changes.append(f"[magenta]-imports: {len(fm['imports_removed'])}[/]")
+            change_details = f" ({'; '.join(changes)})" if changes else f" (lines: {fm.get('lines_delta', 0):+d})"
+            console.print(f"  [yellow]~ {fm['file_path']}[/]{change_details}")
+        if len(res["files_modified"]) > 10:
+            console.print(f"  [dim]... and {len(res['files_modified']) - 10} more files[/]")
+
 def main():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--path", "-p", default=".", help="Codebase root directory")
@@ -425,6 +500,10 @@ def main():
     p_pure.add_argument("target_path", help="Relative or absolute file path to extract")
     p_pure.add_argument("--output", "-o", help="Optional output JSON file path")
     p_pure.set_defaults(func=cmd_pure_ast)
+
+    # diff / astDiff
+    p_diff = subparsers.add_parser("diff", aliases=["astDiff"], parents=[common])
+    p_diff.set_defaults(func=cmd_diff)
 
     args = parser.parse_args()
     args.func(args)

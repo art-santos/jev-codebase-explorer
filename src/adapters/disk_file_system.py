@@ -61,7 +61,6 @@ class DiskFileSystem(IFileSystem):
                         f.strip() for f in res.stdout.splitlines()
                         if f.strip()
                         and not f.strip().startswith((".jev/", ".git/", ".turbo/"))
-                        and not f.strip().endswith(".md")
                         and "node_modules" not in f.strip().split("/")
                     ]
                     return sorted(raw_files)

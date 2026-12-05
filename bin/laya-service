@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Persistent Laya semantic-search server manager.
+# First start downloads model weights (GBs, one-time) then serves on 127.0.0.1:8765.
+set -euo pipefail
+VENV_PYTHON="/home/dev-env/opencode-jev-tools/.venv/bin/python3"
+SERVER_SCRIPT="/home/dev-env/opencode-jev-tools/laya_server.py"
+PIDFILE="/tmp/opencode/laya-server.pid"
+LOGFILE="/tmp/opencode/laya-server.log"
+mkdir -p /tmp/opencode
+
+case "${1:-start}" in
+  start)
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      echo "laya-server already running (pid $(cat "$PIDFILE"))"
+      exit 0
+    fi
+    echo "Starting laya-server on 127.0.0.1:8765 (log: $LOGFILE)..."
+    cd /home/dev-env/opencode-jev-tools
+    # shellcheck disable=SC2086
+    nohup env LAYA_SUBFOLDER=multilingual "$VENV_PYTHON" "$SERVER_SCRIPT" > "$LOGFILE" 2>&1 &
+    echo $! > "$PIDFILE"
+    echo "Started (pid $!). First start downloads weights; watch $LOGFILE."
+    ;;
+  stop)
+    if [ -f "$PIDFILE" ]; then
+      kill "$(cat "$PIDFILE")" 2>/dev/null || true
+      rm -f "$PIDFILE"
+      echo "Stopped laya-server."
+    else
+      pkill -f "opencode-jev-tools/laya_server.py" 2>/dev/null || true
+      echo "Stopped laya-server."
+    fi
+    ;;
+  status|health)
+    curl -sf -m 3 http://127.0.0.1:8765/health && echo && echo "laya-server UP" || (echo "laya-server DOWN"; exit 1)
+    ;;
+  log)
+    tail -n "${2:-30}" "$LOGFILE" 2>/dev/null || echo "no log yet"
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|status|log [lines]}"
+    exit 1
+    ;;
+esac

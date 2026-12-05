@@ -18,7 +18,14 @@ class IndexCodebaseResponseDTO(BaseModel):
     tree_json_path: str = ""
     index_json_path: str = ""
     ast_json_path: str = ""
+    codebase_ast_path: str = ""
+    ast_diff_path: str = ""
+    previous_registry_path: str | None = None
+    diff_summary: dict[str, Any] = Field(default_factory=dict)
     duration_ms: float
+
+class AstDiffRequestDTO(BaseModel):
+    root_path: str | None = None
 
 # 2. Find
 class FindRequestDTO(BaseModel):
